@@ -24892,14 +24892,15 @@ function edgePolarity(center, sense, syn) {
 function updateCovBadge(nodes) {
   const el = document.getElementById('covBadge');
   if (!el) return;
-  let total = 0, ok = 0;
+  let total = 0, ok = 0, cross = 0;
   (nodes || []).forEach(function (n) {
     if (n.isLabel || n.isCenter) return;
     if (n.name && String(n.name).indexOf(String.fromCharCode(167) + 'pt') === 0) return;   // §pt 词性标签锚点不计入
     total++;
     if (n.sent !== null && n.sent !== undefined) ok++;
+    if (n.cross) cross++;
   });
-  el.textContent = total ? ('已标注 ' + ok + ' / ' + total + '（' + Math.round(ok / total * 100) + '%）') : '已标注 0 / 0';
+  el.textContent = (total ? ('å·²æ æ³¨ ' + ok + ' / ' + total + 'ï¼' + Math.round(ok / total * 100) + '%ï¼') : 'å·²æ æ³¨ 0 / 0') + (cross ? ' Â· å±ç¨ ' + cross : '');
 }
 </script>
 
@@ -25472,7 +25473,7 @@ function splitAtoms(senses) {
       if (singles.length) { atoms.push({ pos: s.pos, text: singles.join('、'), en: s.en || '', rowIdx }); singles = []; }
     };
     for (const t of terms) {
-      if (t.length <= 1) { singles.push(t); continue; }   // 单字先缓存，相邻合并
+      if (/^(人名|地名|国名|姓氏|男子名|女子名|英|美|澳|加|复数|过去式|现在分词)$/.test(t) || /^(人名|地名|国名|姓氏)/.test(t)) break; if (t.length <= 1) { singles.push(t); continue; }   // 单字先缓存，相邻合并
       flushSingles();
       atoms.push({ pos: s.pos, text: t, en: s.en || '', rowIdx });
     }
@@ -25910,7 +25911,7 @@ function deriveSynonymsImpl(centerIdx, atomIdx) {
         const e3 = /(^|\s)(zk|gk|cet4|cet6|ky|toefl|ielts)(\s|$)/.test(t3);
         /* 情感校准表内的词（如 renowned/notorious/well-known）代表词典情感事实，排序略优先 */
         const explicit = Object.prototype.hasOwnProperty.call(EN_SENT, DICT.words[ri3].w);
-        const _zs3 = new Set(splitZhTerms(line3.text)); let _ov3 = 0; for (const _tk of tokens) { if (_zs3.has(_tk) || _zs3.has(_tk + '的') || _zs3.has('不' + _tk)) _ov3++; } if (_ov3 === 0) { const _sib = currentWordData ? currentWordData.senses : null; let _bi = -1, _bl = -1; if (_sib) { for (let _k = 0; _k < _sib.length; _k++) { const _L = (_sib[_k].text || '').length; if (_L > _bl) { _bl = _L; _bi = _k; } } } if (atomIdx !== 0) continue; } arr.push({ word: DICT.words[ri3].w, idx: ri3, pos, zh: line3.text, sent: sentimentOfZh(line3.text, DICT.words[ri3].w), score: (_ov3 > 0 ? (4 + inter * 0.5 + (explicit ? 0.6 : 0)) : 1.5), freqOk: c3 >= 1 || o3 >= 1 || e3, collins: c3, tags: t3, via: (_ov3 > 0 ? 'defsSim' : 'defsSimCross'), crossSense: _ov3 === 0 });
+        const _zs3 = new Set(splitZhTerms(line3.text)); let _ov3 = 0; for (const _tk of tokens) { if (_zs3.has(_tk) || _zs3.has(_tk + '的') || _zs3.has('不' + _tk)) _ov3++; } if (_ov3 === 0) { if (zhCandCount >= 3) continue; }   /* v9.5-B """允许共享，界面统一标注未区分义项""" */ arr.push({ word: DICT.words[ri3].w, idx: ri3, pos, zh: line3.text, sent: sentimentOfZh(line3.text, DICT.words[ri3].w), score: (_ov3 > 0 ? (4 + inter * 0.5 + (explicit ? 0.6 : 0)) : 1.5), freqOk: c3 >= 1 || o3 >= 1 || e3, collins: c3, tags: t3, via: (_ov3 > 0 ? 'defsSim' : 'defsSimCross'), crossSense: _ov3 === 0 });
       }
     }
   }
@@ -26140,11 +26141,11 @@ function buildQuadrantData() {
     nodes.push({
       name: item.word, x: mv.x, y: mv.y,
       symbolSize: emphasized ? Math.min(Math.round(baseSize * 1.28), szCap + 10) : baseSize,
-      isCenter: false, isLabel: false, pos: item.pos, sent: sentVal, srcPol: srcPol, src: item.src || 'local',
+      isCenter: false, isLabel: false, pos: item.pos, sent: sentVal, srcPol: srcPol, src: item.src || 'local', cross: !!item.crossSense,
       itemStyle: unsent
         /* 未标注：空心白底 + 浅灰实线描边，绝不伪装成实心中性 */
         ? { color: '#ffffff', borderColor: '#cbd5e1', borderWidth: emphasized ? 3 : 2, shadowBlur: 0 }
-        : { color: sentColor(sentVal), borderColor: emphasized ? '#1e293b' : '#ffffff', borderWidth: emphasized ? 3.5 : 2,
+        : { color: sentColor(sentVal), opacity: item.crossSense ? 0.42 : 1, borderColor: emphasized ? '#1e293b' : '#ffffff', borderWidth: emphasized ? 3.5 : 2,
             shadowBlur: emphasized ? 16 : 6, shadowColor: emphasized ? 'rgba(30,64,175,.45)' : 'rgba(30,64,175,.18)' }
     });
     links.push({
@@ -26270,9 +26271,11 @@ function renderNetwork() {
   if (!isPhrase && !visibleSyns().length) {
     chart.clear();
     const target = posFilter === 'all' ? null : (posFilter || (currentWordData.senses[currentSenseIdx] || {}).pos);
-    if (currentSyns.length && target) showEmpty('posEmpty', POS_LABEL[target] || target);
-    else if (currentSyns.length) showEmpty('lowFreqOnly');   // 有候选但全是低频词 → 提示可展开
-    else showEmpty('senseEmpty');
+    /* v9.5-B3：先按词性筛一遍再判原因，否则低频折叠会被误报成「无该词性的同义词」 */
+    const byPos = target ? currentSyns.filter(s => !s.pos || s.pos === target) : currentSyns.slice();
+    if (!byPos.length && currentSyns.length) showEmpty('posEmpty', POS_LABEL[target] || target);
+    else if (byPos.length) showEmpty('lowFreqOnly');                 // 同词性有词，只是都属低频 → 给展开按钮
+    else showEmpty('senseEmpty');                                     // 该义项确实零召回
     return;
   }
   hideEmpty();
@@ -26302,6 +26305,7 @@ function renderNetwork() {
         return [
           `<b style="font-size:14px">${escapeHtml(p.name)}</b> <span style="color:${col}">${d.isCenter ? '· 中心词' : (d.src === 'api' ? '· 在线词典同义词' : '')}</span>`,
           `<span style="color:#94a3b8">${escapeHtml(POS_LABEL[d.pos] || '')}</span>`,
+          d.cross ? '<span style="color:#b45309">Â· æªåºåä¹é¡¹ï¼è·¨ä¹é¡¹å±ç¨ï¼</span>' : '',
           `<span style="color:${col}">情感：${sentLabel(d.sent)}${isUnsent(d.sent) ? '：词库无感情色彩数据' : (d.srcPol === 'manual' ? '（人工校准）' : (d.srcPol ? '（' + d.srcPol + '）' : ''))}</span>`,
           d.zh ? `<span style="color:#475569;font-size:11px">${escapeHtml(String(d.zh).slice(0, 36))}</span>` : '',
           d.isCenter ? '' : '<br/><span style="color:#94a3b8;font-size:11px">单击 = 切换为中心词</span>'
